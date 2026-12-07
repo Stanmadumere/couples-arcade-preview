@@ -1,0 +1,29 @@
+'use strict';
+const CE=window.LorieChatEnhancements,$=id=>document.getElementById(id),uid=()=>crypto.randomUUID(),owner='00000000-0000-4000-8000-000000000090';
+const updates=[
+{id:'00000000-0000-4000-8000-000000000001',category:'Daily Check-in',body:'💜 Daily Check-in\nStressed\nHad a really long shift at work today. I just need a quiet evening.'},
+{id:'00000000-0000-4000-8000-000000000002',category:'Daily Check-in',body:'💜 Daily Check-in\nProud of myself\nI passed my final exam after studying for weeks!'},
+{id:'00000000-0000-4000-8000-000000000003',category:'Daily Check-in',body:'💜 Daily Check-in\nExcited\nOur weekend plans are finally booked!'},
+{id:'00000000-0000-4000-8000-000000000004',category:'Social Battery',body:'🔋 Social Battery\n25%\nA little alone time would be nice.'}
+];
+let draft=null,ctx=null,media=new Map();const message=$('message'),log=$('log'),dialog=$('gifDialog');
+function element(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}
+function tab(name){let chat=name==='chat';$('chatTab').classList.toggle('active',chat);$('updatesTab').classList.toggle('active',!chat);$('chatPanel').classList.toggle('active',chat);$('updatesPanel').classList.toggle('active',!chat);if(chat)scrollChat();}
+function scrollChat(){requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);}
+function source(id){tab('updates');const x=document.getElementById('update-'+id);if(x){x.classList.add('selected');x.scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>x.classList.remove('selected'),2500);}}
+function bubble(raw,mine){const data=CE.parseMessage(raw),b=element('div','bubble'+(mine?' mine':''));
+ if(data.quote){const q=element('button','quote');q.append(element('strong','',data.quote.sourceId?'↪ Replied to update · tap to view':'↪ Reply'),element('span','',data.quote.text));if(data.quote.sourceId)q.onclick=()=>source(data.quote.sourceId);b.append(q);}
+ if(data.media){const image=element('img','media');image.alt=CE.mediaLabel(data.media);image.src=media.get(data.media[2]);b.append(image);}
+ if(data.caption)b.append(element('div','',data.caption));b.append(element('span','muted',mine?'You · Just now · Demo only':'Partner · Sample message'));log.append(b);scrollChat();}
+function begin(rec,suggestion){ctx=CE.updateContext(rec,'Partner');$('quoteText').textContent=CE.displayContext(ctx);$('quoteDraft').classList.remove('hide');if(suggestion)message.value=suggestion;tab('chat');message.focus();refresh();}
+for(const rec of updates){const card=element('article','update');card.id='update-'+rec.id;card.append(element('span','tag',rec.category));card.append(element('h3','',CE.moodOption(rec)));card.append(element('p','note',rec.body.split('\n').slice(2).join('\n')));const a=element('div','actions'),[label,reply]=CE.reactionIdeas(rec),q=element('button','suggest',label),r=element('button','soft','Reply in chat');q.onclick=()=>begin(rec,reply);r.onclick=()=>begin(rec,'');a.append(q,r);card.append(a);$('updates').append(card);}
+function clearAttachment(){if(draft)URL.revokeObjectURL(draft.url);draft=null;$('attachment').classList.add('hide');$('attachmentImage').removeAttribute('src');refresh();}
+async function stage(file){if(!file)return;try{const prepared=await CE.prepareFile(file,async f=>f);if(prepared.kind!=='image')throw Error('Choose a photo or GIF.');clearAttachment();draft={...prepared,url:URL.createObjectURL(prepared.file)};$('attachmentImage').src=draft.url;$('attachmentName').textContent=prepared.ext==='gif'?'Animated GIF':'Photo';$('attachment').classList.remove('hide');$('status').textContent='Attachment ready · add a caption if you like.';refresh();}catch(e){$('status').textContent=e.message;}}
+function refresh(){$('send').disabled=!message.value.trim()&&!draft;}
+async function send(){if(!message.value.trim()&&!draft)return;const text=message.value.trim();let raw;if(draft){const path=owner+'/'+uid()+'.'+draft.ext;media.set(path,URL.createObjectURL(draft.file));raw=CE.mediaBody('image',path,text,ctx);}else raw=CE.linkBody(text,ctx);bubble(raw,true);clearAttachment();ctx=null;$('quoteDraft').classList.add('hide');message.value='';$('status').textContent='Sent in demo only — no actual chat message.';refresh();}
+$('send').onclick=send;message.oninput=refresh;message.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}};$('chatTab').onclick=()=>tab('chat');$('updatesTab').onclick=$('showUpdates').onclick=()=>tab('updates');$('removeQuote').onclick=()=>{ctx=null;$('quoteDraft').classList.add('hide');};$('removeAttachment').onclick=clearAttachment;$('photoButton').onclick=()=>$('photoFile').click();$('gifButton').onclick=()=>{ $('gifError').textContent='';dialog.showModal();};$('closeGif').onclick=()=>dialog.close();$('chooseGif').onclick=()=>{dialog.close();$('gifFile').click();};
+for(const id of ['photoFile','gifFile'])$(id).onchange=()=>{stage($(id).files[0]);$(id).value='';};
+$('sampleGif').onclick=async()=>{try{const b=await(await fetch('love-chat-r57-heart.gif')).blob();dialog.close();await stage(new File([b],'love-heart.gif',{type:'image/gif'}));}catch(e){$('gifError').textContent='Sample GIF unavailable.'}};
+async function importGif(url){try{const f=await CE.fetchGif(url);if(dialog.open)dialog.close();await stage(f);}catch(e){(dialog.open?$('gifError'):$('status')).textContent=e.message+' You can also save it and choose the GIF file.';}}
+$('importGif').onclick=()=>importGif($('gifUrl').value);message.onpaste=e=>{const f=CE.clipboardFile(e.clipboardData);if(f){e.preventDefault();stage(f);return;}const t=e.clipboardData.getData('text/plain');if(CE.gifURL(t)){e.preventDefault();importGif(t);}};
+bubble('I’m here whenever you need me. 💜',false);bubble('Thank you, love. Let’s catch up later!',true);refresh();
