@@ -9,7 +9,71 @@ const mul=(...m)=>m.reduce(M.mul),T=p=>M.t(...p),S=p=>M.s(...p),point=(m,p)=>[m[
 let gl;
 try{gl=canvas.getContext('webgl2',{alpha:true,antialias:true,premultipliedAlpha:false,powerPreference:'high-performance'});}catch{}
 function fail(msg){$('err').style.display='block';$('err').textContent=msg;$('status').textContent='3D renderer unavailable';document.querySelectorAll('button').forEach(b=>b.disabled=true);}
-if(!gl){fail('This preview needs WebGL 2. Open it in Safari or Chrome on a supported device.');throw Error('WebGL 2 unavailable');}
+// Same mesh, bone matrices, head texture and projected camera rendered with a
+// depth-tested CPU triangle rasterizer where hardware WebGL is unavailable.
+const software=!gl;
+let sc,layer,lc,pixels,depth,rgba,softVP,sw=0,sh=0;
+if(software){
+ sc=canvas.getContext('2d',{alpha:true});layer=document.createElement('canvas');lc=layer.getContext('2d',{alpha:true});
+ const noop=()=>{};gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,getUniformLocation:()=>({}),createShader:()=>({}),createProgram:()=>({}),createVertexArray:()=>({}),createBuffer:()=>({}),createTexture:()=>({})},{get:(o,k)=> k in o?o[k]:/^[A-Z0-9_]+$/.test(k)?1:noop});
+}
+function softBegin(W,H,vp){
+ softVP=vp;
+ if(W!==sw||H!==sh){sw=W;sh=H;layer.width=W;layer.height=H;pixels=lc.createImageData(W,H);rgba=pixels.data;depth=new Float32Array(W*H);}
+ rgba.fill(0);depth.fill(Infinity);sc.clearRect(0,0,W,H);
+}
+function softEnd(){lc.putImageData(pixels,0,0);sc.drawImage(layer,0,0);}
+function softProject(x,y,z){
+ return [(softVP[0]*x+softVP[4]*y+softVP[8]*z+softVP[12]+1)*sw*.5,(1-(softVP[1]*x+softVP[5]*y+softVP[9]*z+softVP[13]))*sh*.5,softVP[2]*x+softVP[6]*y+softVP[10]*z+softVP[14]];
+}
+function softShadow(x,z,sx,sz,opacity,y,yaw){
+ let p=softProject(x,y,z),a=softProject(x+Math.cos(yaw)*sx,y,z-Math.sin(yaw)*sx),b=softProject(x+Math.sin(yaw)*sz,y,z+Math.cos(yaw)*sz);
+ sc.save();sc.transform(a[0]-p[0],a[1]-p[1],b[0]-p[0],b[1]-p[1],p[0],p[1]);let g=sc.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba(53,35,59,'+opacity+')');g.addColorStop(1,'rgba(53,35,59,0)');sc.fillStyle=g;sc.fillRect(-1,-1,2,2);sc.restore();
+}
+const softLight=norm([-3,5.4,4.5]),softFill=norm([3.5,4.2,-2.7]);
+function softTex(tex,u,v,ch){let x=Math.max(0,Math.min(tex.w-1,Math.round(u*(tex.w-1)))),y=Math.max(0,Math.min(tex.h-1,Math.round(v*(tex.h-1))));return tex.data[(y*tex.w+x)*4+ch]/255;}
+function softMaterials(mesh,kind,close,hair,color){
+ let p=mesh.p,n=mesh.n,N=p.length/3;
+ let mat=mesh.material;
+ if(!mat||mat.kind!==kind){
+  let c1=new Float32Array(N*3),c2=new Float32Array(N*3),phot=new Float32Array(N),phot2=new Float32Array(N);
+  let ft=textures[2],f=textures[0],bl=textures[1];
+  for(let i=0;i<N;i++){let k=i*3,x=p[k],y=p[k+1],z=p[k+2],nx=n[k],ny=n[k+1],nz=n[k+2];
+   let noise=.95+.10*(Math.sin(x*133+y*291+z*217)*.5+.5);let fr=(q)=>q-Math.floor(q);
+   let fur=(kind===1||kind===2)?[0,1,2].map(ch=>mix(color[ch],softTex(ft,fr(x*3.6+z*1.4),fr(y*3.6+z*2),ch),.62)*noise):color;
+   if(kind===2){let u=(181+x*238)/479,v=(165-y*215)/480,a=smooth((nz-.02)/.55)*mix(smooth((z+.13)/.32),1,smooth((y-.24)/.18));phot[i]=a*softTex(f,u,v,3);phot2[i]=a*softTex(bl,u,v,3);
+    for(let ch=0;ch<3;ch++){c1[k+ch]=mix(fur[ch],softTex(f,u,v,ch),phot[i]);c2[k+ch]=mix(fur[ch],softTex(bl,u,v,ch),phot2[i]);}
+   }else{for(let ch=0;ch<3;ch++)c1[k+ch]=c2[k+ch]=fur[ch];}
+  }
+  mat={kind,c1,c2,phot,phot2};if(kind!==0)mesh.material=mat;
+ }
+ return mat;
+}
+function softDraw(mesh,model,kind,color,skin,close,hair,shine){
+ let p=mesh.p,n=mesh.n,ids=mesh.ids,weights=mesh.w,N=p.length/3,idx=mesh.idx;
+ let data=mesh.soft??=(new Float32Array(N*6)),vp=mul(softVP,model),mat=(kind===1||kind===2)?softMaterials(mesh,kind,close,hair,color):null;
+ for(let i=0;i<N;i++){
+  let j=i*3,x=p[j],y=p[j+1],z=p[j+2],nx=n[j],ny=n[j+1],nz=n[j+2],px=x,py=y,pz=z,n0=nx,n1=ny,n2=nz;
+  if(skin){px=py=pz=n0=n1=n2=0;for(let k=0;k<4;k++){let at=i*4+k,w=weights[at]/255;if(w===0)continue;let s=ids[at]*16;
+   px+=(skin[s]*x+skin[s+4]*y+skin[s+8]*z+skin[s+12])*w;py+=(skin[s+1]*x+skin[s+5]*y+skin[s+9]*z+skin[s+13])*w;pz+=(skin[s+2]*x+skin[s+6]*y+skin[s+10]*z+skin[s+14])*w;
+   n0+=(skin[s]*nx+skin[s+4]*ny+skin[s+8]*nz)*w;n1+=(skin[s+1]*nx+skin[s+5]*ny+skin[s+9]*nz)*w;n2+=(skin[s+2]*nx+skin[s+6]*ny+skin[s+10]*nz)*w;
+  }}
+  let wx=model[0]*n0+model[4]*n1+model[8]*n2,wy=model[1]*n0+model[5]*n1+model[9]*n2,wz=model[2]*n0+model[6]*n1+model[10]*n2,ln=Math.hypot(wx,wy,wz)||1;wx/=ln;wy/=ln;wz/=ln;
+  let d=Math.max(0,wx*softLight[0]+wy*softLight[1]+wz*softLight[2]),f=Math.max(0,wx*softFill[0]+wy*softFill[1]+wz*softFill[2]),r=Math.pow(1-Math.max(0,wy*.47+wz*.88),2.7);
+  let light=.58+.36*d+.12*f,phot=mat?mix(mat.phot[i],mat.phot2[i],close):0,lit=mix(light,.91+.13*d,phot),rim=r*(kind===1||kind===2?.095:.025),k=i*6;
+  data[k]=(vp[0]*px+vp[4]*py+vp[8]*pz+vp[12]+1)*sw*.5;data[k+1]=(1-(vp[1]*px+vp[5]*py+vp[9]*pz+vp[13]))*sh*.5;data[k+2]=vp[2]*px+vp[6]*py+vp[10]*pz+vp[14];
+  for(let ch=0;ch<3;ch++){let c=mat?mix(mat.c1[j+ch],mat.c2[j+ch],close):color[ch];data[k+3+ch]=Math.min(255,255*(c*lit+rim));}
+ }
+ for(let k=0;k<idx.length;k+=3){let a=idx[k]*6,b=idx[k+1]*6,c=idx[k+2]*6,ax=data[a],ay=data[a+1],bx=data[b],by=data[b+1],cx=data[c],cy=data[c+1];
+  let x0=Math.max(0,Math.floor(Math.min(ax,bx,cx))),x1=Math.min(sw-1,Math.ceil(Math.max(ax,bx,cx))),y0=Math.max(0,Math.floor(Math.min(ay,by,cy))),y1=Math.min(sh-1,Math.ceil(Math.max(ay,by,cy)));
+  if(x1<x0||y1<y0)continue;let den=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);if(Math.abs(den)<.06)continue;
+  let iu=(by-cy)/den,iv=(cy-ay)/den,az=data[a+2],bz=data[b+2],cz=data[c+2];
+  let u0=((by-cy)*(x0+.5-cx)+(cx-bx)*(y0+.5-cy))/den,v0=((cy-ay)*(x0+.5-cx)+(ax-cx)*(y0+.5-cy))/den;
+  let yu=(cx-bx)/den,yv=(ax-cx)/den;
+  for(let y=y0;y<=y1;y++){let u=u0,v=v0,offset=y*sw+x0;for(let x=x0;x<=x1;x++,offset++,u+=iu,v+=iv){let w=1-u-v;if(u<-.005||v<-.005||w<-.005)continue;let z=u*az+v*bz+w*cz;if(z>=depth[offset])continue;depth[offset]=z;let at=offset*4;rgba[at]=u*data[a+3]+v*data[b+3]+w*data[c+3];rgba[at+1]=u*data[a+4]+v*data[b+4]+w*data[c+4];rgba[at+2]=u*data[a+5]+v*data[b+5]+w*data[c+5];rgba[at+3]=255;}u0+=yu;v0+=yv;}
+ }
+}
+
 const VS=`#version 300 es
 precision highp float;layout(location=0) in vec3 aPos;layout(location=1) in vec3 aNormal;layout(location=2) in uvec4 aJoint;layout(location=3) in vec4 aWeight;
 uniform mat4 uModel,uVP,uBones[19];uniform int uSkin;
@@ -92,10 +156,10 @@ function furMesh(m,num,face){
  }
  return upload(new Float32Array(pp),new Float32Array(nn),new Uint8Array(jj),new Uint8Array(ww),new Uint16Array(ii));
 }
-function imageTexture(src,unit){return new Promise((resolve,reject)=>{let i=new Image();i.onload=()=>{let t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,i);resolve(t);};i.onerror=reject;i.src=src;})}
-function draw(mesh,model,kind,color=[.68,.65,.70],skin=null,close=0,hair=0,shine=0,opacity=1){gl.uniformMatrix4fv(U.Model,false,model);gl.uniform1i(U.Skin,skin?1:0);if(skin)gl.uniformMatrix4fv(U['Bones[0]'],false,skin);gl.uniform1i(U.Kind,kind);gl.uniform3fv(U.Color,color);gl.uniform1f(U.Close,close);gl.uniform1f(U.Hair,hair);gl.uniform1f(U.Shine,shine);gl.uniform1f(U.Opacity,opacity);gl.bindVertexArray(mesh.vao);gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);}
+function imageTexture(src,unit){return new Promise((resolve,reject)=>{let i=new Image();i.onload=()=>{if(software){let cc=document.createElement('canvas');cc.width=i.naturalWidth;cc.height=i.naturalHeight;let ctx=cc.getContext('2d',{willReadFrequently:true});ctx.drawImage(i,0,0);resolve({w:cc.width,h:cc.height,data:ctx.getImageData(0,0,cc.width,cc.height).data});return;}let t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,i);resolve(t);};i.onerror=reject;i.src=src;})}
+function draw(mesh,model,kind,color=[.68,.65,.70],skin=null,close=0,hair=0,shine=0,opacity=1){if(software){softDraw(mesh,model,kind,color,skin,close,hair,shine);return;}gl.uniformMatrix4fv(U.Model,false,model);gl.uniform1i(U.Skin,skin?1:0);if(skin)gl.uniformMatrix4fv(U['Bones[0]'],false,skin);gl.uniform1i(U.Kind,kind);gl.uniform3fv(U.Color,color);gl.uniform1f(U.Close,close);gl.uniform1f(U.Hair,hair);gl.uniform1f(U.Shine,shine);gl.uniform1f(U.Opacity,opacity);gl.bindVertexArray(mesh.vao);gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);}
 function ellipsoid(matrix,center,scale,color,shine=0){draw(ball,mul(matrix,T(center),S(scale)),0,color,null,0,0,shine);}
-function shade(x,z,sx,sz,opacity=.31,y=.012,yaw=0){gl.depthMask(false);draw(plane,mul(T([x,y,z]),M.ry(yaw),S([sx,1,sz])),3,[0,0,0],null,0,0,0,opacity);gl.depthMask(true)}
+function shade(x,z,sx,sz,opacity=.31,y=.012,yaw=0){if(software){softShadow(x,z,sx,sz,opacity,y,yaw);return;}gl.depthMask(false);draw(plane,mul(T([x,y,z]),M.ry(yaw),S([sx,1,sz])),3,[0,0,0],null,0,0,0,opacity);gl.depthMask(true)}
 function rotationBetween(a,b){a=norm(a);b=norm(b);let d=dot(a,b),c=cross(a,b);if(d<-.999){c=norm(cross(a,Math.abs(a[0])>.8?[0,1,0]:[1,0,0]));return quaternion(c[0],c[1],c[2],0)}let q=[...c,1+d],l=Math.hypot(...q)||1;return quaternion(...q.map(v=>v/l));}
 function quaternion(x,y,z,w){return [1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y),0,2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x),0,2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y),0,0,0,0,1];}
 function segment(restA,restB,a,b){let r=sub(restB,restA),p=sub(b,a),u=norm(r),ratio=clamp(len(p)/(len(r)||1),.68,1.28),ss=ID.slice();for(let i=0;i<3;i++)for(let j=0;j<3;j++)ss[i*4+j]+=(ratio-1)*u[i]*u[j];return mul(T(a),rotationBetween(r,p),ss,T(ms(restA,-1)));}
@@ -199,13 +263,13 @@ function props(t,rig){
 }
 let last=0,frame=0;
 function render(t){
- requestAnimationFrame(render);if(t-last<29)return;last=t;
+ requestAnimationFrame(render);if(t-last<(software?52:29))return;last=t;
  let p=motion(t),r=pose(t,p);
- let dpr=Math.min(1.7,devicePixelRatio||1),W=Math.min(1080,Math.round(canvas.clientWidth*dpr)),H=Math.min(900,Math.round(canvas.clientHeight*dpr));
+ let dpr=software?Math.min(1.25,640/canvas.clientWidth):Math.min(1.7,devicePixelRatio||1),W=Math.min(1080,Math.round(canvas.clientWidth*dpr)),H=Math.min(900,Math.round(canvas.clientHeight*dpr));
  if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
  gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  let ar=W/H,half=3.65/ar,vp=mul(M.ortho(-3.65,3.65,-half,half,.1,30),view);
- gl.useProgram(prog);gl.uniformMatrix4fv(U.VP,false,vp);gl.uniform3fv(U.Eye,eye);gl.uniform1i(U.Face,0);gl.uniform1i(U.Blink,1);gl.uniform1i(U.Fur,2);for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,textures[i]);}
+ if(software)softBegin(W,H,vp);gl.useProgram(prog);gl.uniformMatrix4fv(U.VP,false,vp);gl.uniform3fv(U.Eye,eye);gl.uniform1i(U.Face,0);gl.uniform1i(U.Blink,1);gl.uniform1i(U.Fur,2);for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,textures[i]);}
  gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.CULL_FACE);
  shade(root.x,root.z,.67,1.05,.42,root.y+.012,root.yaw);
  for(let f of feet)shade(f[0],f[2],.18,.20,.25,bedHeight(f[0],f[2])+.014);
@@ -214,16 +278,16 @@ function render(t){
  // also means the food dish and the kitten can occlude each other correctly.
  draw(body,r.rootMat,1,[.65,.62,.68],r.skin);draw(bodyFur,r.rootMat,1,[.65,.62,.68],r.skin,0,1);
  draw(head,r.hm,2,[.67,.64,.70],null,blink);draw(headFur,r.hm,2,[.67,.64,.70],null,blink,1);
- props(t,r);
+ props(t,r);if(software)softEnd();
  if(++frame%12===0){const secs=Math.floor((t-started)/1000);$('clock').textContent=String(Math.floor(secs/60)).padStart(2,'0')+':'+String(secs%60).padStart(2,'0');}
 }
 async function init(){
  lock(true);$('status').textContent='Preparing the 3D kitten…';
- const [packed,...tex]=await Promise.all([Promise.all([0,1,2,3].map(i=>fetch('pineapples-v12/mesh'+i+'.txt').then(r=>{if(!r.ok)throw Error('Model asset unavailable');return r.text()}))),...['face.webp','blink.webp','fur.webp'].map((p,i)=>imageTexture('pineapples-v12/'+p,i))]);
+ const [packed,...tex]=await Promise.all([Promise.all([0,1,2,3].map(i=>fetch('pineapples-v12/mesh'+i+'.txt?rev=2').then(r=>{if(!r.ok)throw Error('Model asset unavailable');return r.text()}))),...['face.webp','blink.webp','fur.webp'].map((p,i)=>imageTexture('pineapples-v12/'+p,i))]);
  textures=tex;
  const raw=Uint8Array.from(atob(packed.join('').trim()),c=>c.charCodeAt(0)),unpacked=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
  let a=readMesh(unpacked,0),b=readMesh(unpacked,a.offset);body=a.mesh;head=b.mesh;
- bodyFur=furMesh(body,11500,false);headFur=furMesh(head,9500,true);
+ bodyFur=furMesh(body,software?4200:11500,false);headFur=furMesh(head,software?3300:9500,true);
  document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>start(b.dataset.action));$('pet').onclick=()=>start('pet');$('nap').onclick=()=>{if(!job)$('status').textContent='She is already tucked in for a nap.'};canvas.onclick=()=>{if(!job)start('pet')};
  updateScores();setPhase('sleep',performance.now());lock(false);requestAnimationFrame(render);
 }
