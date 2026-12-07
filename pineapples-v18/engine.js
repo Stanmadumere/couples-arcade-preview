@@ -698,7 +698,13 @@ async function init(){
  const [packed,...tex]=await Promise.all([Promise.all([0,1,2,3,4,5,6,7].map(i=>fetch('pineapples-v17/model'+i+'.txt').then(r=>{if(!r.ok)throw Error('Model asset unavailable');return r.text()}))),...['face-2k.webp','blink-2k.webp','coat-4k.compact.webp'].map((p,i)=>imageTexture('pineapples-v17/'+p,i))]);
  textures=tex;
  const raw=Uint8Array.from(atob(packed.join('').trim()),c=>c.charCodeAt(0)),unpacked=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
- let model=readGLB(unpacked);body=model.body;head=model.head;eyeZ=(frontAt(head,-.167,.037)+frontAt(head,.167,.037))*.5-.058;noseZ=frontAt(head,0,-.087)+.003;
+ let model=readGLB(unpacked);body=model.body;head=model.head;
+ // Heat-diffused skin weights smooth the abrupt legacy leg and tail boundaries.
+ const wsrc=await fetch('pineapples-v18/weights.txt').then(r=>{if(!r.ok)throw Error('Corrected skin weights missing');return r.text()});
+ const wz=Uint8Array.from(atob(wsrc.trim()),c=>c.charCodeAt(0)),wb=new Uint8Array(await new Response(new Blob([wz]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+ if(wb.length!==body.ids.length*2)throw Error('Skin weight count mismatch');
+ for(let i=0;i<body.p.length/3;i++){body.ids.set(wb.subarray(i*8,i*8+4),i*4);body.w.set(wb.subarray(i*8+4,i*8+8),i*4);}
+ body=upload(body.p,body.n,body.ids,body.w,body.idx);eyeZ=(frontAt(head,-.167,.037)+frontAt(head,.167,.037))*.5-.058;noseZ=frontAt(head,0,-.087)+.003;
  bodyFur=furMesh(body,software?6000:26000,false);headFur=furMesh(head,software?5000:23000,true);
  if($('textureQuality')){let b=$('textureQuality');b.disabled=software;b.textContent=software?'CPU render · 8K requires a GPU':'4K coat · switch to 8K';b.onclick=toggleUltra;}
  document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>start(b.dataset.action));$('pet').onclick=()=>start('pet');$('nap').onclick=()=>{if(!job)$('status').textContent='She is already tucked in for a nap.'};canvas.onclick=()=>{if(!job&&!studio)start('pet')};
