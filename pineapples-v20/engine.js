@@ -173,6 +173,7 @@ function updateMood(t){
 function showMood(){let g=MOODS[mood];$('moodTag').textContent=g.label;$('moodDescription').textContent=g.caption;document.querySelectorAll('[data-mood]').forEach(b=>b.classList.toggle('active',b.dataset.mood===mood));$('autoMoods').textContent=moodAuto?'Auto moods: on':'Auto moods: off';}
 function chooseMood(k,portrait=true){if(!MOODS[k])return;mood=k;moodAuto=false;moodElapsed=0;if(k==='love'){blinkStart=moodTime;blinkAt=moodTime+3.0;}showMood();if(portrait){playing=false;clock=3.0;clip='all';close=true;orbit=1.35;$('closeup').textContent='Full body';$('playPause').textContent='Play';}}
 function deformFace(x,y,z,kind){
+ if(y<.86||z<.43)return [x,y,z];
  const fx=Math.abs(x),front=smooth((z-.66)/.15),side=x<0?-1:1,eyeY=1.151+.09*(fx-.085),dx=(fx-.085)/.067,dy=(y-eyeY)/.057,ew=Math.exp(-1.40*(dx*dx+dy*dy))*front;
  let lid=side<0?lidL:lidR,eyefactor=face.wide*.29-lid*.84;
  let nx=x+side*(fx-.085)*ew*(face.wide*.06),ny=y+(y-eyeY)*ew*eyefactor,nz=z;
@@ -205,7 +206,7 @@ function softMesh(mesh,root,skin){
   for(let y=y0;y<=y1;y++){let u=u0,v=v0,off=y*ww+x0;for(let x=x0;x<=x1;x++,off++,u+=iu,v+=iv){let w=1-u-v;if(u<-.003||v<-.003||w<-.003)continue;let z=u*az+v*bz+w*cz;if(z>=depth[off])continue;depth[off]=z;let q=off*4,fu=clamp(u*dat[a+3]+v*dat[b+3]+w*dat[c+3]),fv=clamp(u*dat[a+4]+v*dat[b+4]+w*dat[c+4]),pix=(Math.min(tx.h-1,Math.floor(fv*tx.h))*tx.w+Math.min(tx.w-1,Math.floor(fu*tx.w)))*4,light=u*dat[a+5]+v*dat[b+5]+w*dat[c+5];
     let ox=u*dat[a+6]+v*dat[b+6]+w*dat[c+6],oy=u*dat[a+7]+v*dat[b+7]+w*dat[c+7],oz=u*dat[a+8]+v*dat[b+8]+w*dat[c+8],my=u*dat[a+9]+v*dat[b+9]+w*dat[c+9];
  let R=img[pix],G=img[pix+1],B=img[pix+2],fx=Math.abs(ox);
- let detail=1+.045*Math.sin(ox*842+oy*110+oz*621)+.038*Math.sin(oz*750+ox*410+oy*190);
+ let hash=Math.imul((ox*510)|0,1597334677)^Math.imul((oy*210)|0,3812015801)^Math.imul((oz*510)|0,95868919);hash=Math.imul(hash^(hash>>>16),2246822519);let detail=1+.135*((hash>>>0)/4294967295-.5);
  if(oz>.77&&oy>1.09&&oy<1.22&&fx>.025&&fx<.15){
   let lid=ox<0?lidL:lidR,ey=1.151+.09*(fx-.085),mask=(1-smooth((Math.hypot((fx-.085)/.052,(oy-ey)/.038)-.91)/.38))*smooth((oz-.76)/.07),cover=smooth((lid-.60)/.36)*mask;
   R=mix(R,168*detail,cover);G=mix(G,184*detail,cover);B=mix(B,204*detail,cover);
@@ -256,11 +257,31 @@ function softFur(mesh,root,skin){
  function projected(p,ids,ws){let [x,y,z]=deformFace(...p,2),ox=0,oy=0,oz=0;for(let k=0;k<4;k++){let j=ids[k]*16,w=ws[k]/255;if(!w)continue;ox+=(skin[j]*x+skin[j+4]*y+skin[j+8]*z+skin[j+12])*w;oy+=(skin[j+1]*x+skin[j+5]*y+skin[j+9]*z+skin[j+13])*w;oz+=(skin[j+2]*x+skin[j+6]*y+skin[j+10]*z+skin[j+14])*w;}return [(vp[0]*ox+vp[4]*oy+vp[8]*oz+vp[12]+1)*sw*.5,(1-(vp[1]*ox+vp[5]*oy+vp[9]*oz+vp[13]))*sh*.5,vp[2]*ox+vp[6]*oy+vp[10]*oz+vp[14]];}
  for(let s of mesh.strands){let a=projected(s.v,s.ids,s.ws),b=projected(s.mid,s.ids,s.ws),c=projected(s.tip,s.ids,s.ws);
   if(a[0]<-5||a[0]>sw+5||a[1]<-5||a[1]>sh+5)continue;let k=(Math.min(tx.h-1,Math.floor(s.vv*tx.h))*tx.w+Math.min(tx.w-1,Math.floor(s.u*tx.w)))*4;
-  let gain=.92+.24*s.variation,rgba0=[tx.data[k]*gain,tx.data[k+1]*gain,tx.data[k+2]*gain];
+  let gain=.81+.24*s.variation,rgba0=[tx.data[k]*gain,tx.data[k+1]*gain,tx.data[k+2]*gain];
   for(let [p,q] of [[a,b],[b,c]]){let steps=Math.min(12,Math.max(1,Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1]))));for(let j=0;j<=steps;j++){let t=j/steps,x=Math.round(mix(p[0],q[0],t)),y=Math.round(mix(p[1],q[1],t)),z=mix(p[2],q[2],t);if(x<0||x>=sw||y<0||y>=sh)continue;let off=y*sw+x;if(z>depth[off]+.0018)continue;let f=off*4,alpha=(s.guard?.49:.32)*(1-t*.48);if(rgba[f+3]===0){rgba[f]=rgba0[0];rgba[f+1]=rgba0[1];rgba[f+2]=rgba0[2];rgba[f+3]=Math.round(255*alpha);}else{for(let ch=0;ch<3;ch++)rgba[f+ch]=mix(rgba[f+ch],rgba0[ch],alpha);rgba[f+3]=Math.min(255,rgba[f+3]+Math.round(alpha*85));}depth[off]=Math.min(depth[off],z);}}
  }
 }
 
+// CPU fallback: draw the same bent whisker curves with depth-tested subpixel coverage.
+function softWhiskers(root,skin){
+ const mat=mul(softVP,root,Array.from(skin.slice(19*16,20*16)));
+ for(let side of [-1,1])for(let j=0;j<6;j++){
+  let x=.105+.009*j,y=1.045-.012*j,z=.938-.007*j,last=null;
+  for(let k=0;k<=16;k++){
+   let t=k/16,v=point(mat,deformFace(side*(x+(.22+.013*j)*t),y+(.045-.014*j)*t-.035*t*t,z+.045*Math.sin(t*PI)-.045*t,4)),p=[(v[0]+1)*sw*.5,(1-v[1])*sh*.5,v[2]];
+   if(last){let steps=Math.max(1,Math.ceil(Math.hypot(p[0]-last[0],p[1]-last[1])*1.6));
+    for(let i=0;i<steps;i++){let f=i/steps,px=mix(last[0],p[0],f),py=mix(last[1],p[1],f),pz=mix(last[2],p[2],f);
+     for(let X=Math.floor(px);X<=Math.ceil(px);X++)for(let Y=Math.floor(py);Y<=Math.ceil(py);Y++){
+      if(X<0||X>=sw||Y<0||Y>=sh)continue;let off=Y*sw+X;if(pz>depth[off]+.001)continue;
+      let a=(1-Math.min(1,Math.hypot(px-X,py-Y)))*(.47+.11*(1-t)),h=off*4;if(a<=.02)continue;
+      if(!rgba[h+3]){rgba[h]=220;rgba[h+1]=225;rgba[h+2]=231;rgba[h+3]=255*a;}else{rgba[h]=mix(rgba[h],220,a);rgba[h+1]=mix(rgba[h+1],225,a);rgba[h+2]=mix(rgba[h+2],231,a);rgba[h+3]=Math.min(255,rgba[h+3]+255*a);}
+      depth[off]=Math.min(depth[off],pz);
+     }
+    }
+   }last=p;
+  }
+ }
+}
 function whiskerMesh(){
  let P=[],N=[],J=[],W=[],I=[];
  for(let side of [-1,1])for(let j=0;j<6;j++){
@@ -335,14 +356,14 @@ function render(t){
  $('timeline').value=clock;$('timeLabel').textContent=clock.toFixed(1)+' / 18.5 s';
  let ratio=software?1:Math.min(2,devicePixelRatio||1),cw=canvas.clientWidth,ch=canvas.clientHeight,W=Math.max(2,Math.round(cw*ratio)),H=Math.max(2,Math.round(ch*ratio));if(software&&W>650){H=Math.round(H*650/W);W=650;}if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
  let target=close?point(r.rootMat,point(Array.from(r.skin.slice(19*16,20*16)),[0,1.145,.72])):[root.x,.73,root.z],sz=close?.45:1.12,ar=W/H,eye=[target[0]+5.7*Math.sin(orbit),target[1]+.9,target[2]+5.7*Math.cos(orbit)],vp=mul(M.ortho(-sz*Math.max(1,ar),sz*Math.max(1,ar),-sz*Math.max(1,1/ar),sz*Math.max(1,1/ar),.1,30),M.look(eye,target,[0,1,0]));
- if(software){softBegin(W,H,vp);softShadow(root.x,root.z,.49,1.02,.30,.007,root.yaw);for(let p of feet)softShadow(p[0],p[2],.125,.16,.22,.006,root.yaw);softMesh(model,r.rootMat,r.skin);softFur(fur,r.rootMat,r.skin);softEnd();}
+ if(software){softBegin(W,H,vp);softShadow(root.x,root.z,.49,1.02,.30,.007,root.yaw);for(let p of feet)softShadow(p[0],p[2],.125,.16,.22,.006,root.yaw);softMesh(model,r.rootMat,r.skin);softFur(fur,r.rootMat,r.skin);softWhiskers(r.rootMat,r.skin);softEnd();}
  else{gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(prog);gl.uniformMatrix4fv(U.VP,false,vp);gl.uniform3fv(U.Eye,eye);gl.uniform1f(U.Ultra,1);gl.uniform4fv(U.FaceA,[lidL,lidR,face.wide,face.ear]);gl.uniform4fv(U.FaceB,[face.earBack,face.cheek,face.jaw,face.pupil]);gl.uniform4fv(U.FaceC,[face.whisker,0,0,0]);['Base','Normal','ORM','Detail'].forEach((n,i)=>{gl.uniform1i(U[n],i);gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);});gl.depthMask(false);draw(shadow,mul(r.rootMat,T([0,.008,0]),S([.56,1,1.02])),null,3,.28);for(let p of feet)draw(shadow,mul(T([p[0],.009,p[2]]),S([.14,1,.17])),null,3,.24);gl.depthMask(true);draw(model,r.rootMat,r.skin,1);gl.depthMask(false);if(fur)draw(fur,r.rootMat,r.skin,2);if(whiskers)draw(whiskers,r.rootMat,r.skin,4,.73);gl.depthMask(true);}
  requestAnimationFrame(render);
 }
 async function init(){
  $('status').textContent='Loading the new realistic mesh and custom skin weights…';
  const [buf,ws]=await Promise.all([fetch(SOURCE).then(r=>{if(!r.ok)throw Error('Source model unavailable');return r.arrayBuffer()}),fetch('pineapples-v19/weights.txt').then(r=>r.text())]);
- const packed=Uint8Array.from(atob(ws.trim()),c=>c.charCodeAt(0)),wb=new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()),loaded=loadGLB(buf,wb);model=loaded.mesh;fur=generateFur(model,software?8500:62000);if(!software)whiskers=whiskerMesh();
+ const packed=Uint8Array.from(atob(ws.trim()),c=>c.charCodeAt(0)),wb=new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()),loaded=loadGLB(buf,wb);model=loaded.mesh;fur=generateFur(model,software?11000:62000);if(!software)whiskers=whiskerMesh();
  let ims=await Promise.all(loaded.images.map(imageURL));
  tex=[matTexture(ims[0],0),software?null:matTexture(ims[2],1),software?null:matTexture(ims[1],2),null];loaded.images.forEach(URL.revokeObjectURL);
  if(!software){try{tex[3]=matTexture(await imageURL('pineapples-v17/coat-4k.compact.webp'),3,true);}catch(e){tex[3]=matTexture(ims[0],3,false);}}
